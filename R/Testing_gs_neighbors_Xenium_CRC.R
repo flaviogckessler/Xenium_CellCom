@@ -1,0 +1,236 @@
+# reference tutorial: https://sysbiolab.github.io/RGraphSpace/articles/nested-geometries.html
+
+# Install packages
+if (!require("BiocManager", quietly = TRUE)){install.packages("BiocManager")}
+if (!require("SpatialFeatureExperiment", quietly = TRUE)){BiocManager::install("SpatialFeatureExperiment")}
+
+install.packages("rJava", type = "source")
+if (!require("RBioFormats", quietly = TRUE)){BiocManager::install("RBioFormats")}
+if (!require("sf", quietly = TRUE)){install.packages("sf")}
+if (!require("sfarrow", quietly = TRUE)){install.packages("sfarrow")}
+if (!require("terra", quietly = TRUE)){install.packages("terra")}
+
+if (!require("RGraphSpace", quietly = TRUE)){
+  if (!require("remotes", quietly = TRUE)){install.packages("remotes")}
+  remotes::install_github("sysbiolab/RGraphSpace", build_vignettes=TRUE)}
+
+# Check versions
+if (packageVersion("RGraphSpace") < "1.5.4"){
+  message("Need to update 'RGraphSpace' for this vignette")
+  remotes::install_github("sysbiolab/RGraphSpace")}
+
+# Load packages
+library("RGraphSpace")
+library("SpatialFeatureExperiment")
+library("sf")
+library("terra")
+library("patchwork")
+#################
+# Batch:
+# Download output files in a 'localdir' directory
+#wget https://cf.10xgenomics.com/samples/xenium/2.0.0/Xenium_V1_Human_Colon_Cancer_P2_CRC_Add_on_FFPE/Xenium_V1_Human_Colon_Cancer_P2_CRC_Add_on_FFPE_outs.zip
+
+# Extract the outputs
+#unzip Xenium_V1_Human_Colon_Cancer_P2_CRC_Add_on_FFPE_outs.zip
+#################
+
+# Set path to data directory
+localdir <- "XeniumData/"
+
+# Load data from 'localdir'
+sfe <- readXenium(localdir, segmentations = c("cell", "nucleus"), flip = "none")
+
+# Assign unique symbols to rownames
+rownames(sfe) <-  make.unique(rowData(sfe)$Symbol)
+
+####################################
+# Xenium 'morphology_focus' is a 4-channel fluorescence image:
+# [[1]] DAPI                         (nuclei)
+# [[2]] ATP1A1 / E-Cadherin / CD45   (cell boundaries)
+# [[3]] 18S rRNA                     (cytoplasm)
+# [[4]] alphaSMA / Vimentin          (stroma)
+
+# The downloaded image is an OME-TIFF pyramid consisting of four 
+# files, each containing multiple resolution levels
+bfi <- SpatialExperiment::getImg(sfe, image_id = "morphology_focus")
+
+# Check resolution levels: 
+# Smaller index = finer resolution (1L = full, 4L = coarse)
+RBioFormats::read.metadata(imgSource(bfi))
+
+# Extract one pyramid level and write it to disk at 4L
+# (we used 2L resolution for the plots in this tutorial)
+sri <- toSpatRasterImage(bfi, resolution = 4L)
+
+# Read the extracted level as a SpatRaster, keeping the raster 
+# data on disk until accessed
+r_spat <- terra::rast(imgSource(sri))
+
+# Quick visual check, rotated 90° clockwise. 
+# We down-sample BEFORE rotating: Transforming the full-resolution 
+# raster can cause a crash or memory overflow.
+r_small <- terra::spatSample(r_spat, size = 4e5, 
+                             method = "regular", as.raster = TRUE)
+terra::plotRGB(terra::trans(terra::flip(r_small, "vertical")),
+               r = 3, g = 2, b = 1, stretch = "lin")
+
+####################################
+# Creating a GraphSpace object
+# Coerce 'SpatialFeatureExperiment' to 'GraphSpace'
+gs <- as.GraphSpace(sfe, assay = "counts")
+
+# Attach tissue image and geometries
+# Add tissue image
+gs_image(gs) <- r_spat
+
+# Add cell geometry 
+gs_geometry(gs, "cell_geometry") <- cellSeg(sfe)
+
+# Add nucleus geometry 
+gs_geometry(gs, "nucleus_geometry") <- nucSeg(sfe)
+
+# Image area in microns (from the spatial extent)
+e <- terra::ext(r_spat)
+area_microns <- (e$xmax - e$xmin) * (e$ymax - e$ymin)
+
+# Image area in pixels (nrow x ncol)
+d <- dim(r_spat)
+area_pixels <- (d[1] * d[2])
+
+# Linear scale factor: pixels per micron
+lsf <- sqrt( area_pixels / area_microns )
+
+#-- this print shows lsf computed for 4L resolution
+#-- (see Xenium image load)
+lsf
+
+# Set the scale factor on the GraphSpace object
+gs_scale_factor(gs) <- lsf
+
+gs
+##################################################
+# Normalize node coordinates to the image space
+# -- this may take a few secs due to the large number of geometries!
+gs <- normalizeGraphSpace(gs, mar = 0, norm.geometry = TRUE)
+
+# Rotate to match the tissue image orientation
+gs <- rotateGraphSpace(gs, clockwise = TRUE)
+##################################################
+# Spatial Feature Visualization
+# Inspect the data range
+# log2(range(gs[["fdata"]]) + 1)
+
+# Set color palette and data range for use across plots
+cpal <- hcl.colors(100, palette = "Spectral", rev = T)
+data_range <- c(0, 7)
+
+# Set a reusable theme
+my_theme <- theme_gspace_coords(theme = "th3", is_norm = TRUE, 
+                                xlab = "Tissue coordinates 1", ylab = "Tissue coordinates 2")
+##################################################
+# Plot uncropped gs
+# Plot node-level PIGR expression over the tissue image; 
+# a box marks the region of interest
+p <- ggplot(gs) + 
+  annotation_gspace_image(gs, rgb_channels = c(NA, NA, 3)) + 
+  geom_nodespace(mapping = aes(colour = log2(PIGR + 1), 
+                               alpha = as.numeric(PIGR > 0)  ), size = 0.3, pch = 19) +
+  scale_colour_continuous(palette = cpal, limits = data_range) +
+  scale_alpha_identity() + my_theme +
+  labs(title = paste0("N° of nodes: ",length(gs_vertex_attr(gs)[[1]]))) +
+  annotate("rect", 
+           xmin = 0.5, xmax = 0.8, 
+           ymin = 0.3, ymax = 0.65, 
+           colour = "white", fill = NA, 
+           lty = "21", lwd = 1)
+
+p
+##################################################
+# Start cropping
+############## 
+# CROP 1
+##############
+# Crop to the marked region and re-normalize coordinates to the new space
+gs_crop1 <- cropGraphSpace(gs, 
+                           xmin = 0.5, xmax = 0.8, 
+                           ymin = 0.3, ymax = 0.65)
+gs_crop1 <- normalizeGraphSpace(gs_crop1, mar = 0, norm.geometry = TRUE)
+gs_crop1 <- rotateGraphSpace(gs_crop1, clockwise = TRUE)
+
+# Plot the cropped region; a second box marks the next crop
+p1 <- ggplot(gs_crop1) + 
+  annotation_gspace_image(gs_crop1, rgb_channels = c(NA, NA, 3)) + 
+  geom_nodespace(mapping = aes(colour = log2(PIGR + 1), 
+                               alpha = as.numeric(PIGR > 0)), size = 0.7, pch = 19) +
+  scale_colour_continuous(palette = cpal, limits = data_range) +
+  scale_alpha_identity() + my_theme +
+  labs(title = paste0("N° of nodes: ",length(gs_vertex_attr(gs_crop1)[[1]]))) +
+  annotate("rect", 
+           xmin = 0.2, xmax = 0.7, 
+           ymin = 0.4, ymax = 0.9, 
+           fill = NA, colour = "white", 
+           lty = "21", lwd = 1)
+
+p1
+############## 
+# CROP 2
+##############
+# Crop to the smaller region and re-normalize coordinates
+gs_crop2 <- cropGraphSpace(gs_crop1, 
+                           xmin = 0.2, xmax = 0.7, 
+                           ymin = 0.4, ymax = 0.9)
+gs_crop2 <- normalizeGraphSpace(gs_crop2, mar = 0, norm.geometry = TRUE)
+gs_crop2 <- rotateGraphSpace(gs_crop2, clockwise = TRUE)
+
+p2 <- ggplot(gs_crop2) + 
+  geom_sf( aes(geometry = cell_geometry, fill = log2(PIGR + 1) ), 
+           colour = adjustcolor("white", 1)) +
+  geom_nodespace(colour = "black", size = 0.1, pch = 19) +
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  labs(title = paste0("N° of nodes: ",length(gs_vertex_attr(gs_crop2)[[1]]))) +
+  my_theme + annotate("rect", 
+                      xmin = 0.2, xmax = 0.7, 
+                      ymin = 0.2, ymax = 0.7, 
+                      fill = NA, colour = "white", 
+                      lty = "21", lwd = 1) 
+p2
+############## 
+# CROP 3
+##############
+# Crop to the smaller region and re-normalize coordinates
+gs_crop3 <- cropGraphSpace(gs_crop2, 
+                           xmin = 0.2, xmax = 0.7, 
+                           ymin = 0.2, ymax = 0.7)
+gs_crop3 <- normalizeGraphSpace(gs_crop3, mar = 0, norm.geometry = TRUE)
+gs_crop3 <- rotateGraphSpace(gs_crop3, clockwise = TRUE)
+
+p3 <- ggplot(gs_crop3) + 
+  geom_sf( aes(geometry = cell_geometry, fill = log2(PIGR + 1) ), 
+           colour = adjustcolor("white", 1)) +
+  geom_nodespace(colour = "black", size = 0.1, pch = 19) +
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  labs(title = paste0("N° of nodes: ",length(gs_vertex_attr(gs_crop3)[[1]]))) +
+  my_theme + annotate("rect", 
+                      xmin = 0.2, xmax = 0.6, 
+                      ymin = 0.2, ymax = 0.6, 
+                      fill = NA, colour = "red", 
+                      lty = "21", lwd = 1) 
+p3
+############## 
+# CROP 4
+##############
+# Crop to the smaller region and re-normalize coordinates
+gs_crop4 <- cropGraphSpace(gs_crop3, 
+                           xmin = 0.2, xmax = 0.6, 
+                           ymin = 0.2, ymax = 0.6)
+gs_crop4 <- normalizeGraphSpace(gs_crop4, mar = 0, norm.geometry = TRUE)
+gs_crop4 <- rotateGraphSpace(gs_crop4, clockwise = TRUE)
+
+p4 <- ggplot(gs_crop4) + 
+  geom_sf( aes(geometry = cell_geometry, fill = log2(PIGR + 1) ), 
+           colour = adjustcolor("white", 1)) +
+  geom_nodespace(colour = "black", size = 0.1, pch = 19) +
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  labs(title = paste0("N° of nodes: ",length(gs_vertex_attr(gs_crop4)[[1]])))
+
+p4
