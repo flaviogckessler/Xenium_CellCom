@@ -83,29 +83,21 @@ gs <- as.GraphSpace(sfe, assay = "counts")
 # Add tissue image
 gs_image(gs) <- r_spat
 
-# Add cell geometry 
-gs_geometry(gs, "cell_geometry") <- cellSeg(sfe)
+# Micrometers per image pixel, from the image resolution
+um_per_px <- terra::xres(r_spat)
 
-# Add nucleus geometry 
-gs_geometry(gs, "nucleus_geometry") <- nucSeg(sfe)
+# Image pixels per coordinate unit (coordinates are in micrometers)
+px_per_um <- 1 / um_per_px
+px_per_um
 
-# Image area in microns (from the spatial extent)
-e <- terra::ext(r_spat)
-area_microns <- (e$xmax - e$xmin) * (e$ymax - e$ymin)
+# Scale factor: image pixels per coordinate unit
+gs_scale_factor(gs) <- px_per_um
 
-# Image area in pixels (nrow x ncol)
-d <- dim(r_spat)
-area_pixels <- (d[1] * d[2])
+# For this dataset, one coordinate unit is one micrometer
+gs_coords_unit(gs) <- c(um = 1) 
 
-# Linear scale factor: pixels per micron
-lsf <- sqrt( area_pixels / area_microns )
-
-#-- this print shows lsf computed for 4L resolution
-#-- (see Xenium image load)
-lsf
-
-# Set the scale factor on the GraphSpace object
-gs_scale_factor(gs) <- lsf
+# Equivalent shorthand:
+# gs_coords_unit(gs) <- "um"
 
 gs
 ##################################################
@@ -113,12 +105,12 @@ gs
 # -- this may take a few secs due to the large number of geometries!
 gs <- normalizeGraphSpace(gs, mar = 0, norm.geometry = TRUE)
 
-# Rotate to match the tissue image orientation
+# Rotate to match the tissue image orientation shown above
 gs <- rotateGraphSpace(gs, clockwise = TRUE)
 ##################################################
 # Spatial Feature Visualization
 # Inspect the data range
-# log2(range(gs[["fdata"]]) + 1)
+# log2(range(gs_fdata(gs)) + 1)
 
 # Set color palette and data range for use across plots
 cpal <- hcl.colors(100, palette = "Spectral", rev = T)
@@ -145,6 +137,7 @@ p <- ggplot(gs) +
            lty = "21", lwd = 1)
 
 p
+rm(bfi,e,r_small,r_spat,sfe,sri)
 ##################################################
 # Start cropping
 ############## 
@@ -170,8 +163,7 @@ p1 <- ggplot(gs_crop1) +
            ymin = 0.4, ymax = 0.9, 
            fill = NA, colour = "white", 
            lty = "21", lwd = 1)
-
-p1
+#p1
 ############## 
 # CROP 2
 ##############
@@ -193,7 +185,7 @@ p2 <- ggplot(gs_crop2) +
                       ymin = 0.2, ymax = 0.7, 
                       fill = NA, colour = "white", 
                       lty = "21", lwd = 1) 
-p2
+#p2
 ############## 
 # CROP 3
 ##############
@@ -215,7 +207,7 @@ p3 <- ggplot(gs_crop3) +
                       ymin = 0.2, ymax = 0.6, 
                       fill = NA, colour = "red", 
                       lty = "21", lwd = 1) 
-p3
+#p3
 ############## 
 # CROP 4
 ##############
@@ -232,5 +224,142 @@ p4 <- ggplot(gs_crop4) +
   geom_nodespace(colour = "black", size = 0.1, pch = 19) +
   scale_fill_continuous(palette = cpal, limits = data_range) +
   labs(title = paste0("N° of nodes: ",length(gs_vertex_attr(gs_crop4)[[1]])))
+#p4
+##################################################
+source("R/gs_neighbors_func.R")
 
-p4
+df <- data.frame(
+  N_nodes = c(length(gs_vertex_attr(gs)[[1]]),
+              length(gs_vertex_attr(gs_crop1)[[1]]),
+              length(gs_vertex_attr(gs_crop2)[[1]]),
+              length(gs_vertex_attr(gs_crop3)[[1]]),
+              length(gs_vertex_attr(gs_crop4)[[1]])),
+  N_edges = NA,
+  time = NA,
+  row.names = c("gs", "gs_crop1", "gs_crop2","gs_crop3","gs_crop4"))
+df
+##################################################
+library(dplyr)
+prox_threshold <- 0.0005
+start_time <- Sys.time()
+gs_crop4 <- gs_neighbors(gs_crop4,dist = prox_threshold)
+end_time <- Sys.time()
+
+# Calculate and store the duration
+duration <- end_time - start_time
+print(duration)
+
+df["gs_crop4",]$time <- as.numeric(duration, units = "secs")
+df["gs_crop4",]$N_edges <- length(rownames(gs_edges(gs_crop4)))
+################
+start_time <- Sys.time()
+gs_crop3 <- gs_neighbors(gs_crop3,dist = prox_threshold)
+end_time <- Sys.time()
+
+# Calculate and store the duration
+duration <- end_time - start_time
+print(duration)
+
+df["gs_crop3",]$time <- as.numeric(duration, units = "secs")
+df["gs_crop3",]$N_edges <- length(rownames(gs_edges(gs_crop3)))
+################
+start_time <- Sys.time()
+gs_crop2 <- gs_neighbors(gs_crop2,dist = prox_threshold)
+end_time <- Sys.time()
+
+# Calculate and store the duration
+duration <- end_time - start_time
+print(duration)
+
+df["gs_crop2",]$time <- as.numeric(duration, units = "secs")
+df["gs_crop2",]$N_edges <- length(rownames(gs_edges(gs_crop2)))
+################
+start_time <- Sys.time()
+gs_crop1 <- gs_neighbors(gs_crop1,dist = prox_threshold)
+end_time <- Sys.time()
+
+# Calculate and store the duration
+duration <- end_time - start_time
+print(duration)
+
+df["gs_crop1",]$time <- as.numeric(duration, units = "secs")
+df["gs_crop1",]$N_edges <- length(rownames(gs_edges(gs_crop1)))
+##################################################
+df<-df[-1,]
+
+ggplot(df, aes(x = N_nodes, y = time)) +
+  geom_line() +
+  geom_point() +
+  labs(x="N° of nodes", y="Time (s)")
+
+ggplot(df, aes(x = N_nodes, y = N_edges)) +
+  geom_line() +
+  geom_point() +
+  labs(x="N° of nodes", y="N° of edges")
+
+View(gs_crop4@edges)
+
+library(igraph)
+
+df$mean_degree <- c(mean(degree(gs_crop1@graph, mode = "all")),
+                    mean(degree(gs_crop2@graph, mode = "all")),
+                    mean(degree(gs_crop3@graph, mode = "all")),
+                    mean(degree(gs_crop4@graph, mode = "all")))
+df
+
+ggplot(df, aes(x = N_nodes, y = mean_degree)) +
+  geom_line() +
+  geom_point() +
+  labs(x="N° of nodes", y="Average degree")
+##################################################
+saveRDS(gs_crop4, file = "data/gs_crop4.rds")
+saveRDS(gs_crop3, file = "data/gs_crop3.rds")
+saveRDS(gs_crop2, file = "data/gs_crop2.rds")
+saveRDS(gs_crop1, file = "data/gs_crop1.rds")
+##################################################
+source("R/gs_neighbors_ordlist_func.R")
+df$time_ordlist <- NA
+vec_gs <- c(gs_crop1,gs_crop2,gs_crop3,gs_crop4)
+
+for (i in 1:length(vec_gs)) {
+  start_time <- Sys.time()
+  vec_gs[i][[1]] <- gs_neighbors_ordlist(vec_gs[i][[1]],dist = prox_threshold,k=10)
+  end_time <- Sys.time()
+  
+  # Calculate and store the duration
+  duration <- end_time - start_time
+  print(duration)
+  
+  df[i,]$time_ordlist <- as.numeric(duration, units = "secs")
+  print(paste("Number of edges: ",
+              length(rownames(gs_edges(vec_gs[i][[1]])))
+  ))
+}
+
+df_long <- tidyr::pivot_longer(
+  df,
+  cols = c(time, time_ordlist),
+  names_to = "method",
+  values_to = "elapsed_time"
+)
+
+g<-ggplot(df_long, aes(x = N_nodes, y = elapsed_time, color = method)) +
+  geom_point(size = 3) +
+  geom_line(linewidth = 0.8) +
+  labs(
+    x = "Number of nodes",
+    y = "Execution time (s)",
+    color = "Method"
+  ) +
+  theme_bw()
+
+ggsave("images/gs_neighbors_optimization.png",g,
+       height = 5,width = 6,units = "in",dpi = 120)
+##################################################
+start_time <- Sys.time()
+gs <- gs_neighbors_ordlist(gs,dist = prox_threshold)
+end_time <- Sys.time()
+
+# Calculate and store the duration
+duration <- end_time - start_time
+print(duration)
