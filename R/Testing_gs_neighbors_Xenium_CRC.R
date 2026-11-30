@@ -218,6 +218,7 @@ gs_crop4 <- cropGraphSpace(gs_crop3,
 gs_crop4 <- normalizeGraphSpace(gs_crop4, mar = 0, norm.geometry = TRUE)
 gs_crop4 <- rotateGraphSpace(gs_crop4, clockwise = TRUE)
 
+gs_crop4<-updateGraphSpace(gs_crop4)
 p4 <- ggplot(gs_crop4) + 
   geom_sf( aes(geometry = cell_geometry, fill = log2(PIGR + 1) ), 
            colour = adjustcolor("white", 1)) +
@@ -225,6 +226,11 @@ p4 <- ggplot(gs_crop4) +
   scale_fill_continuous(palette = cpal, limits = data_range) +
   labs(title = paste0("N° of nodes: ",length(gs_vertex_attr(gs_crop4)[[1]])))
 #p4
+##################################################
+saveRDS(gs_crop4, file = "data/gs_crop4.rds")
+saveRDS(gs_crop3, file = "data/gs_crop3.rds")
+saveRDS(gs_crop2, file = "data/gs_crop2.rds")
+saveRDS(gs_crop1, file = "data/gs_crop1.rds")
 ##################################################
 source("R/gs_neighbors_func.R")
 
@@ -241,6 +247,7 @@ df
 ##################################################
 library(dplyr)
 prox_threshold <- 0.0005
+##################################################
 start_time <- Sys.time()
 gs_crop4 <- gs_neighbors(gs_crop4,dist = prox_threshold)
 end_time <- Sys.time()
@@ -312,11 +319,6 @@ ggplot(df, aes(x = N_nodes, y = mean_degree)) +
   geom_point() +
   labs(x="N° of nodes", y="Average degree")
 ##################################################
-saveRDS(gs_crop4, file = "data/gs_crop4.rds")
-saveRDS(gs_crop3, file = "data/gs_crop3.rds")
-saveRDS(gs_crop2, file = "data/gs_crop2.rds")
-saveRDS(gs_crop1, file = "data/gs_crop1.rds")
-##################################################
 source("R/gs_neighbors_ordlist_func.R")
 df$time_ordlist <- NA
 vec_gs <- c(gs_crop1,gs_crop2,gs_crop3,gs_crop4)
@@ -358,19 +360,31 @@ ggsave("images/gs_neighbors_optimization.png",g,
 ##################################################
 ##################################################
 source("R/gs_neighbors_ordlist2_func.R")
+source("R/gs_neighbors_ordlist_func.R")
+df <- data.frame(
+  N_nodes = c(58935, 18449, 4611, 725),
+  N_edges = c(132085, 37969, 8727, 866),
+  time = c(25781.760335, 2628.632457, 159.129877, 4.954005),
+  mean_degree = c(4.482396, 4.116104, 3.785296, 2.388966),
+  time_ordlist = c(586.5514205, 62.5188956, 7.7541974, 0.5101702),
+  row.names = c("gs_crop1", "gs_crop2", "gs_crop3", "gs_crop4")
+)
 df$time_ordlist2 <- NA
+df
 vec_gs <- c(gs_crop1,gs_crop2,gs_crop3,gs_crop4)
 
-for (i in 1:length(vec_gs)) {
+#gs_neighbors_ordlist2(gs_crop4,dist=prox_threshold,k=10)
+
+for (i in length(vec_gs):1) {
   start_time <- Sys.time()
-  vec_gs[i][[1]] <- gs_neighbors_ordlist(vec_gs[i][[1]],dist = prox_threshold,k=10)
+  vec_gs[i][[1]] <- gs_neighbors_ordlist2(vec_gs[i][[1]],dist = prox_threshold,k=10)
   end_time <- Sys.time()
   
   # Calculate and store the duration
   duration <- end_time - start_time
   print(duration)
   
-  df[i,]$time_ordlist <- as.numeric(duration, units = "secs")
+  df[i,]$time_ordlist2 <- as.numeric(duration, units = "secs")
   print(paste("Number of edges: ",
               length(rownames(gs_edges(vec_gs[i][[1]])))
   ))
@@ -378,7 +392,7 @@ for (i in 1:length(vec_gs)) {
 
 df_long <- tidyr::pivot_longer(
   df,
-  cols = c(time, time_ordlist),
+  cols = c(time,time_ordlist,time_ordlist2),
   names_to = "method",
   values_to = "elapsed_time"
 )
@@ -392,3 +406,29 @@ g<-ggplot(df_long, aes(x = N_nodes, y = elapsed_time, color = method)) +
     color = "Method"
   ) +
   theme_bw()
+g
+
+g2<-ggplot(df_long, aes(x = N_nodes, y = elapsed_time, color = method)) +
+  geom_point(size = 3) +
+  geom_line(linewidth = 0.8) +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(
+    x = "Number of nodes (log scale)",
+    y = "Execution time (s, log scale)",
+    color = "Method"
+  ) +
+  theme_bw()
+g+g2
+
+ggsave("images/gs_neighbors_optimization2.png",g+g2,
+       height = 5,width = 8,units = "in",dpi = 120)
+#################################################
+# Testing full dataset
+start_time <- Sys.time()
+gs_neighbors_ordlist2(gs,dist=prox_threshold,k=5)
+end_time <- Sys.time()
+
+# Calculate and store the duration
+duration <- end_time - start_time
+print(duration)

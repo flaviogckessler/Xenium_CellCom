@@ -3,7 +3,7 @@
 gs_neighbors_ordlist2 <- function(gs, dist = 0.0005, k = 10) {
   
   # ---- Validate dependencies and inputs -----------------------------------
-  packages <- c("RGraphSpace", "FNN", "geos", "sf")
+  packages <- c("RGraphSpace", "FNN", "geos", "sf", "igraph")
   unavailable <- packages[!vapply(packages, requireNamespace, logical(1),
                                   quietly = TRUE)]
   if (length(unavailable)) {
@@ -56,38 +56,31 @@ gs_neighbors_ordlist2 <- function(gs, dist = 0.0005, k = 10) {
   block_size <- 200000L
   rows_per_block <- max(1L, block_size %/% k)
 
-  # Encode unordered pairs as exact integers stored in doubles. Traverse each
-  # row in neighbor-rank order so unique() preserves the original edge order.
-  candidate_keys <- numeric(length(nn_index))
-  next_key <- 1
-  for (start in seq.int(1L, n, by = rows_per_block)) {
-    rows <- seq.int(start, min(start + rows_per_block - 1L, n))
-    from <- rep(rows, each = k)
-    to <- as.vector(t(nn_index[rows, , drop = FALSE]))
-    keys <- (pmin(from, to) - 1) * n + (pmax(from, to) - 1)
-    end <- next_key + length(keys) - 1
-    candidate_keys[seq.int(next_key, end)] <- keys
-    next_key <- end + 1
-  }
-  edge_keys <- unique(candidate_keys)
-  rm(candidate_keys, nn_index)
-
+  # Keep candidate storage bounded instead of materializing and hashing all
+  # n*k pair keys. Within a block, test each unordered pair only once. A pair
+  # crossing blocks may be tested twice; deduplicate accepted pairs below.
+  # Traversal in row/neighbor-rank order retains the original edge order.
   geom_seg <- geos::as_geos_geometry(geom)
-  starts <- seq.int(1L, length(edge_keys), by = block_size)
+  starts <- seq.int(1L, n, by = rows_per_block)
   accepted <- vector("list", length(starts))
   for (i in seq_along(starts)) {
     start <- starts[i]
-    keys <- edge_keys[seq.int(start, min(start + block_size - 1, length(edge_keys)))]
-    from <- keys %/% n + 1
-    to <- keys %% n + 1
-    non_loop <- which(from != to)
+    rows <- seq.int(start, min(start + rows_per_block - 1L, n))
+    from <- rep(rows, each = k)
+    to <- as.vector(t(nn_index[rows, , drop = FALSE]))
+    lo <- pmin(from, to)
+    hi <- pmax(from, to)
+    keys <- (lo - 1) * n + (hi - 1)
+    keep <- which(lo != hi & !duplicated(keys))
     within_distance <- geos::geos_is_within_distance(
-      geom_seg[from[non_loop]], geom_seg[to[non_loop]], distance = dist
+      geom_seg[lo[keep]], geom_seg[hi[keep]], distance = dist
     )
-    accepted[[i]] <- keys[non_loop[which(within_distance)]]
+    accepted[[i]] <- keys[keep[which(within_distance)]]
   }
+  rm(nn_index, geom_seg, from, to, lo, hi, keys, keep, within_distance)
 
-  keys <- unlist(accepted, use.names = FALSE)
+  keys <- unique(unlist(accepted, use.names = FALSE))
+  rm(accepted)
   if (!length(keys)) {
     return(gs)
   }
@@ -97,5 +90,19 @@ gs_neighbors_ordlist2 <- function(gs, dist = 0.0005, k = 10) {
     from = vertex_names[keys %/% n + 1],
     to = vertex_names[keys %% n + 1]
   )
+  # RGraphSpace 1.5.8 checks for existing edges one pair at a time when
+  # is.simplified is TRUE, repeatedly resolving names against all vertices.
+  # For an edgeless input these checks cannot find anything: the pairs above
+  # are already unique and loop-free. Let the public insertion method build
+  # and validate the edge table without this redundant simplification pass.
+  # Restore the entire parameter list; only this local copy is changed.
+  # For inputs with edges retain the standard parallel-edge/attribute policy.
+  if (igraph::ecount(RGraphSpace::gs_graph(gs)) == 0L) {
+    pars <- gs@pars
+    gs@pars$is.simplified <- FALSE
+    gs <- RGraphSpace::gs_add_edges(gs, edges)
+    gs@pars <- pars
+    return(gs)
+  }
   RGraphSpace::gs_add_edges(gs, edges)
 }
