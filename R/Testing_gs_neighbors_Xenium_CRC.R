@@ -356,10 +356,39 @@ g<-ggplot(df_long, aes(x = N_nodes, y = elapsed_time, color = method)) +
 ggsave("images/gs_neighbors_optimization.png",g,
        height = 5,width = 6,units = "in",dpi = 120)
 ##################################################
-start_time <- Sys.time()
-gs <- gs_neighbors_ordlist(gs,dist = prox_threshold)
-end_time <- Sys.time()
+##################################################
+source("R/gs_neighbors_ordlist2_func.R")
+df$time_ordlist2 <- NA
+vec_gs <- c(gs_crop1,gs_crop2,gs_crop3,gs_crop4)
 
-# Calculate and store the duration
-duration <- end_time - start_time
-print(duration)
+for (i in 1:length(vec_gs)) {
+  start_time <- Sys.time()
+  vec_gs[i][[1]] <- gs_neighbors_ordlist(vec_gs[i][[1]],dist = prox_threshold,k=10)
+  end_time <- Sys.time()
+  
+  # Calculate and store the duration
+  duration <- end_time - start_time
+  print(duration)
+  
+  df[i,]$time_ordlist <- as.numeric(duration, units = "secs")
+  print(paste("Number of edges: ",
+              length(rownames(gs_edges(vec_gs[i][[1]])))
+  ))
+}
+
+df_long <- tidyr::pivot_longer(
+  df,
+  cols = c(time, time_ordlist),
+  names_to = "method",
+  values_to = "elapsed_time"
+)
+
+g<-ggplot(df_long, aes(x = N_nodes, y = elapsed_time, color = method)) +
+  geom_point(size = 3) +
+  geom_line(linewidth = 0.8) +
+  labs(
+    x = "Number of nodes",
+    y = "Execution time (s)",
+    color = "Method"
+  ) +
+  theme_bw()
