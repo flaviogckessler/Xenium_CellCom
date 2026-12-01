@@ -2,6 +2,7 @@
 .Rhistory
 .RData
 .Ruserdata
+.RDataTmp
 
 Xenium_CellCom.Rproj
 data/gs_crop1.rds

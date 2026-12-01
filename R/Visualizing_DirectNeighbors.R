@@ -24,6 +24,7 @@ if (!inherits(gs_crop, "GraphSpace")) {
   stop("O arquivo baixado não contém um objeto da classe GraphSpace.")}
 
 gs_crop
+#gs_crop <- updateGraphSpace(gs_crop)
 #########
 # Set color palette and data range for use across plots
 cpal <- hcl.colors(100, palette = "Spectral", rev = T)
@@ -34,6 +35,7 @@ my_theme <- theme_gspace_coords(theme = "th3", is_norm = TRUE,
 #########
 # load function that calculate that find the spot/cells neighbors based on the cell segmentation info
 source("R/gs_neighbors_func.R")
+source("R/gs_neighbors_ordlist2_func.R")
 #########
 p1 <- ggplot(gs_crop) +
   geom_sf(
@@ -49,7 +51,19 @@ p1
 proximity_threshold <- 0.0005
 
 gs_neig <- gs_neighbors(gs_crop,dist=proximity_threshold)
-saveRDS(gs_neig,"data/gs_neig.rds")
+#saveRDS(gs_neig,"data/gs_neig.rds")
+###############################
+# Testing full dataset
+start_time <- Sys.time()
+gs_neig2 <- gs_neighbors_ordlist2(gs_crop,dist=proximity_threshold,k=20)
+end_time <- Sys.time()
+
+# Calculate and store the duration
+duration <- end_time - start_time
+print(duration)
+
+gs_neig <- gs_neig2
+rm(gs_neig2)
 ###############################
 p2 <- ggplot(gs_neig) +
   geom_edgespace(color="red")+
@@ -117,13 +131,13 @@ gs_neig2 <- cropGraphSpace(gs_neig,
                            ymin = 0.2, ymax = 0.35)
 
 # However, when the cropped GraphSpace object is re-normalized using the normalizeGraphsSpace() function, the proximity_threshold parameter must also be rescaled. The rescaling factor can be calculated by comparing the area of the cropped region before and after normalization.
-before <- sf::st_as_sf(gs_neig2[["nodes"]])
+before <- sf::st_as_sf(gs_nodes(gs_neig2))
 
 # With the GraphSpace nodes available in their pre-normalized coordinates, we can proceed with the re-normalization step:
 gs_neig2 <- normalizeGraphSpace(gs_neig2, mar = 0, norm.geometry = TRUE)
 
 # Now, we can also retrieve the GraphSpace nodes after re-normalization.
-after  <- sf::st_as_sf(gs_neig2[["nodes"]])
+after  <- sf::st_as_sf(gs_nodes(gs_neig2))
 before <- before[match(after$name, before$name), ]
 
 # Using the areas of the GraphSpace nodes before and after re-normalization, we can calculate their ratio:
@@ -139,23 +153,45 @@ proximity_threshold_zoom/proximity_threshold
 rm(before,after)
 
 gs_edge_attr(gs_neig2, "intersect_point") <- 
-  st_intersection(gs_neig2[["nodes"]][gs_neig2[["edges"]]$name1,]$geometry %>% 
+  st_intersection(gs_nodes(gs_neig2)[gs_edges(gs_neig2)$name1,]$geometry %>% 
                     sf::st_buffer(dist=proximity_threshold_zoom),
-                  gs_neig2[["nodes"]][gs_neig2[["edges"]]$name2,]$geometry %>% 
+                  gs_nodes(gs_neig2)[gs_edges(gs_neig2)$name2,]$geometry %>% 
                     sf::st_buffer(dist=proximity_threshold_zoom),
                   by_element=TRUE) %>%
   st_point_on_surface()
 
+gs_edge_attr(gs_neig2, "intersection") <- 
+  st_intersection(gs_nodes(gs_neig2)[gs_edges(gs_neig2)$name1,]$geometry %>% 
+                    sf::st_buffer(dist=proximity_threshold_zoom),
+                  gs_nodes(gs_neig2)[gs_edges(gs_neig2)$name2,]$geometry %>% 
+                    sf::st_buffer(dist=proximity_threshold_zoom),
+                  by_element=TRUE) 
+
+source("R/gs_pintersect_func.R")
+gs_neig2 <- gs_pintersect(gs_neig2,dist = proximity_threshold_zoom)
 
 g <- ggplot(gs_neig2) +
   geom_sf(mapping = aes(geometry = geometry,fill = log2(Slc17a7 + 1))) +
   scale_fill_continuous(palette = cpal, limits = data_range) +
-  geom_sf(data=gs_neig2[["edges"]]$intersect_point,color="black",alpha=1)+
+  geom_sf(data=gs_edges(gs_neig2)$intersect_point,color="black",alpha=1)+
   my_theme+
   labs(title = "Point of physical contact between neighboring cells")
 g
+
+p<- ggplot(gs_neig2) +
+  geom_sf(mapping = aes(geometry = geometry,fill = log2(Slc17a7 + 1))) +
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  geom_sf(data=gs_edges(gs_neig2)$intersection,fill="black",alpha=1)+
+  my_theme+
+  labs(title = "Intersection of physical contact between neighboring cells")
+p
+
+g + p
 ggsave("images/DirectNeighbors_Edges_PointOfContact.png",g,
        height = 4,width = 7,units = "in",dpi = 120)
+
+ggsave("images/DirectNeighbors_Edges_PointOfContact2.png",g+p,
+       height = 5,width = 12,units = "in",dpi = 120)
 
 
 # Save gs_neig2 with the intersection points
