@@ -6,11 +6,11 @@
 #'
 #' @param gs A `GraphSpace` object containing planar cell geometries represented
 #'   by `POLYGON` or `MULTIPOLYGON` features with finite X and Y coordinates.
-#' @param all A single non-missing logical value. If `TRUE`, diameters are
+#' @param all.diam A single non-missing logical value. If `TRUE`, diameters are
 #'   calculated for every cell. If `FALSE`, `pool` cells are sampled unless the
 #'   object contains no more than `pool` cells, in which case all cells are used.
 #' @param pool A positive integer giving the number of cells sampled without
-#'   replacement when `all = FALSE`. Defaults to `1000`.
+#'   replacement when `all.diam = FALSE`. Defaults to `1000`.
 #' @param FUN The function used to summarize the cell-level diameters. Accepted
 #'   values are `"mean"`, `"median"`, `mean`, and `median`; these are resolved
 #'   explicitly to [base::mean()] and [stats::median()], respectively. Defaults
@@ -28,12 +28,12 @@
 #' polygon components. Longitude/latitude geometries are rejected because the
 #' distance calculation assumes a planar coordinate system.
 #'
-#' When `all = FALSE`, sampling uses the current R random-number state and the
+#' When `all.diam = FALSE`, sampling uses the current R random-number state and the
 #' returned value is a sample-based estimate of the full collection's summary.
 #' The function requires the `RGraphSpace` and `sf` packages.
 #'
 #' @export
-gs_diameter <- function(gs, all= FALSE, pool = 1000, FUN = stats::median) {
+gs_diameter <- function(gs, all.diam= FALSE, pool = 1000, FUN = stats::median) {
   
   # ---- Validate dependencies and inputs -----------------------------------
   packages <- c("RGraphSpace", "sf")
@@ -47,8 +47,8 @@ gs_diameter <- function(gs, all= FALSE, pool = 1000, FUN = stats::median) {
   if (!inherits(gs, "GraphSpace")) {
     stop("'gs' must be a GraphSpace object.", call. = FALSE)
   }
-  if (!is.logical(all) || length(all) != 1L || is.na(all)) {
-    stop("'all' must be either TRUE or FALSE.", call. = FALSE)
+  if (!is.logical(all.diam) || length(all.diam) != 1L || is.na(all.diam)) {
+    stop("'all.diam' must be either TRUE or FALSE.", call. = FALSE)
   }
   if (!is.numeric(pool) || length(pool) != 1L || !is.finite(pool) ||
       pool != floor(pool) || pool < 1L) {
@@ -90,9 +90,16 @@ gs_diameter <- function(gs, all= FALSE, pool = 1000, FUN = stats::median) {
     stop("Cell geometries must use planar coordinates; longitude/latitude ",
          "coordinates are not supported.", call. = FALSE)
   }
-  geometry_coordinates <- sf::st_coordinates(geom)
-  if (nrow(geometry_coordinates) > 0L &&
-      !base::all(is.finite(geometry_coordinates[, c("X", "Y"), drop = FALSE]))) {
+  finite_coordinates <- vapply(geom, function(feature) {
+    if (sf::st_is_empty(feature)) {
+      return(TRUE)
+    }
+    geometry_coordinates <- sf::st_coordinates(feature)[
+      , c("X", "Y"), drop = FALSE
+    ]
+    base::all(is.finite(geometry_coordinates))
+  }, FUN.VALUE = logical(1))
+  if (!base::all(finite_coordinates)) {
     stop("Cell geometries must contain finite X and Y coordinates.",
          call. = FALSE)
   }
@@ -100,10 +107,10 @@ gs_diameter <- function(gs, all= FALSE, pool = 1000, FUN = stats::median) {
   
   if(length(geom)<=pool){
     print("The pool is larger than the total number of cells...")
-    all = TRUE
+    all.diam = TRUE
   }
   
-  if(all){
+  if(all.diam){
     print(paste("Calculating the diameter of all cells [",length(geom)," cells]",sep = ""))
     
     #####################################
