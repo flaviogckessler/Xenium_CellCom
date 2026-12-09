@@ -360,7 +360,6 @@ ggsave("images/gs_neighbors_optimization.png",g,
 ##################################################
 ##################################################
 source("R/gs_neighbors_ordlist2_func.R")
-source("R/gs_neighbors_ordlist_func.R")
 df <- data.frame(
   N_nodes = c(58935, 18449, 4611, 725),
   N_edges = c(132085, 37969, 8727, 866),
