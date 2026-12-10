@@ -77,7 +77,8 @@ gs_diameter <- function(gs, all.diam= FALSE, pool = 1000, FUN = stats::median) {
     stop("FUN must be either mean or median.", call. = FALSE)
   }
   
-  geom <- RGraphSpace::gs_geometry(gs)
+  #geom <- RGraphSpace::gs_geometry(gs)
+  geom <- sf::st_geometry(sf::st_as_sf(RGraphSpace::gs_nodes(gs)))
   if (!inherits(geom, "sfc") || length(geom) == 0L) {
     stop("'gs' must contain at least one cell geometry.", call. = FALSE)
   }
@@ -106,12 +107,12 @@ gs_diameter <- function(gs, all.diam= FALSE, pool = 1000, FUN = stats::median) {
   # -------------------------------------------------------------------------
   
   if(length(geom)<=pool){
-    print("The pool is larger than the total number of cells...")
+    message("The pool is larger than the total number of cells...")
     all.diam = TRUE
   }
   
   if(all.diam){
-    print(paste("Calculating the diameter of all cells [",length(geom)," cells]",sep = ""))
+    message(sprintf("Calculating the diameter of all cells [%i cells] ",length(geom)))
     
     #####################################
     # Calculate convex hulls
@@ -136,7 +137,7 @@ gs_diameter <- function(gs, all.diam= FALSE, pool = 1000, FUN = stats::median) {
     }, FUN.VALUE = numeric(1))
     #####################################
   }else{
-    print(paste("Calculating the diameter of the polled cells [",pool," cells]",sep = ""))
+    message(sprintf("Calculating the diameter of the pooled cells [%i cells] ",pool))
     #set.seed(13)
     geom<-sample(geom, size = pool, replace = FALSE)
     

@@ -231,6 +231,7 @@ saveRDS(gs_crop4, file = "data/gs_crop4.rds")
 saveRDS(gs_crop3, file = "data/gs_crop3.rds")
 saveRDS(gs_crop2, file = "data/gs_crop2.rds")
 saveRDS(gs_crop1, file = "data/gs_crop1.rds")
+#saveRDS(gs, file = "data/gs.rds")
 ##################################################
 source("R/gs_neighbors_func.R")
 

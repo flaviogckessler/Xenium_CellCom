@@ -5,6 +5,7 @@
 .RDataTmp
 
 Xenium_CellCom.Rproj
+data/gs.rds
 data/gs_crop1.rds
 data/gs_crop2.rds
 data/gs_crop3.rds

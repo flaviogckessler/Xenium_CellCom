@@ -1,5 +1,3 @@
-source("R/gs_diameter_func.R")
-
 #' Add diameter-scaled cell-proximity edges to a GraphSpace object
 #'
 #' Estimates a representative maximum cell-polygon diameter with
@@ -58,7 +56,7 @@ source("R/gs_diameter_func.R")
 #'
 #' @seealso [gs_diameter()], [gs_neighbors()]
 #' @export
-gs_neighbors_diam <- function(gs, pct = 0.02, k = 20,
+gs_neighbors <- function(gs, pct = 0.02, k = 20,
                               all.diam = FALSE, pool = 1000,
                               FUN = stats::median) {
   
@@ -76,31 +74,6 @@ gs_neighbors_diam <- function(gs, pct = 0.02, k = 20,
   }
   if (!is.numeric(pct) || length(pct) != 1L || !is.finite(pct) || pct < 0) {
     stop("'pct' must be a finite non-negative number.", call. = FALSE)
-  }
-  if (!is.logical(all.diam) || length(all.diam) != 1L || is.na(all.diam)) {
-    stop("'all.diam' must be either TRUE or FALSE.", call. = FALSE)
-  }
-  if (!is.numeric(pool) || length(pool) != 1L || !is.finite(pool) ||
-      pool != floor(pool) || pool < 1L) {
-    stop("'pool' must be a positive integer.", call. = FALSE)
-  }
-
-  allowed_functions <- list(mean = base::mean, median = stats::median)
-  FUN_expression <- substitute(FUN)
-  FUN_name <- if (is.symbol(FUN_expression)) {
-    as.character(FUN_expression)
-  } else {
-    NULL
-  }
-  if (length(FUN_name) == 1L && FUN_name %in% names(allowed_functions)) {
-    FUN <- allowed_functions[[FUN_name]]
-  } else if (is.character(FUN) && length(FUN) == 1L &&
-             FUN %in% names(allowed_functions)) {
-    FUN <- allowed_functions[[FUN]]
-  }
-  if (!identical(FUN, base::mean) &&
-      !identical(FUN, stats::median)) {
-    stop("FUN must be either mean or median.", call. = FALSE)
   }
 
   nodes <- RGraphSpace::gs_nodes(gs)
@@ -121,34 +94,9 @@ gs_neighbors_diam <- function(gs, pct = 0.02, k = 20,
          call. = FALSE)
   }
 
-  geom <- RGraphSpace::gs_geometry(gs)
-  if (!inherits(geom, "sfc") || length(geom) == 0L) {
-    stop("'gs' must contain at least one cell geometry.", call. = FALSE)
-  }
+  geom <- sf::st_geometry(sf::st_as_sf(RGraphSpace::gs_nodes(gs)))
   if (length(geom) != nrow(nodes)) {
     stop("The number of cell geometries must match the number of nodes.",
-         call. = FALSE)
-  }
-  geometry_types <- as.character(sf::st_geometry_type(geom))
-  if (!base::all(geometry_types %in% c("POLYGON", "MULTIPOLYGON"))) {
-    stop("Node geometry must consist of POLYGON or MULTIPOLYGON features.",
-         call. = FALSE)
-  }
-  if (isTRUE(sf::st_is_longlat(geom))) {
-    stop("Cell geometries must use planar coordinates; longitude/latitude ",
-         "coordinates are not supported.", call. = FALSE)
-  }
-  finite_coordinates <- vapply(geom, function(feature) {
-    if (sf::st_is_empty(feature)) {
-      return(TRUE)
-    }
-    geometry_coordinates <- sf::st_coordinates(feature)[
-      , c("X", "Y"), drop = FALSE
-    ]
-    base::all(is.finite(geometry_coordinates))
-  }, FUN.VALUE = logical(1))
-  if (!base::all(finite_coordinates)) {
-    stop("Cell geometries must contain finite X and Y coordinates.",
          call. = FALSE)
   }
   # -------------------------------------------------------------------------
@@ -223,6 +171,6 @@ gs_neighbors_diam <- function(gs, pct = 0.02, k = 20,
   
   message("Setting edges to the GraphSpace object...")
   
-  RGraphSpace::gs_set_edges(x = gs, value = edges, directed = FALSE,
-                            simplify = TRUE)
+  return(RGraphSpace::gs_set_edges(x = gs, value = edges, directed = FALSE,
+                            simplify = TRUE))
 }
