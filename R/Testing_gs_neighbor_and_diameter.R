@@ -94,6 +94,65 @@ gs <- gs_neighbors(gs = gs,pct =0.02,k=20,
 end_time <- Sys.time()
 
 # Calculate and store the duration
-duration <- end_time - start_time
+duration <- end_time - start_time 
 sprintf("Total time spent with gs_neighbors(): %.3f seconds",as.numeric(duration, units = "secs"))
 #########
+ggplot(df, aes(x = N_nodes, y = N_edges)) +
+  geom_line() +
+  geom_point() +
+  labs(x="N° of nodes", y="N° of edges")
+##
+df_long <- tidyr::pivot_longer(
+  df,
+  cols = c(time_diameter, time_neighbors),
+  names_to = "method",
+  values_to = "elapsed_time"
+)
+
+g<-ggplot(df_long, aes(x = N_nodes, y = elapsed_time, color = method)) +
+  geom_point(size = 3) +
+  geom_line(linewidth = 0.8) +
+  labs(
+    x = "Number of nodes",
+    y = "Execution time (s)",
+    color = "Method"
+  ) +
+  theme_bw()
+g
+ggsave("images/gs_neighbors__diameter_optimization2.png",g,
+       height = 5,width = 6,units = "in",dpi = 120)
+#########
+# Set color palette and data range for use across plots
+cpal <- hcl.colors(100, palette = "Spectral", rev = T)
+data_range <- c(0, 7)
+# Set a reusable theme
+my_theme <- theme_gspace_coords(theme = "th3", is_norm = TRUE, 
+                                xlab = "Tissue coordinates 1", ylab = "Tissue coordinates 2")
+
+gs_crop4 <- gs_neighbors(gs_crop4)
+
+g <- ggplot(gs_crop4) +
+  geom_sf(mapping = aes(geometry = cellSeg,fill = log2(PIGR + 1))) +
+  geom_sf(aes(geometry = nucSeg), alpha = 0.1,
+          fill = adjustcolor("black", 0.5), colour = NA) +
+  geom_point(data = gs_edges(gs_crop4),
+             mapping = aes(x = intersec_p_x, y = intersec_p_y),size=0.7)+
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  annotation_gspace_scalebar(box = TRUE,position = "topleft") +
+  my_theme+
+  labs(title = "Point of physical contact between neighboring cells")
+g
+
+p<- ggplot(gs_crop4) +
+  geom_sf(mapping = aes(geometry = cellSeg,fill = log2(PIGR + 1))) +
+  geom_sf(aes(geometry = nucSeg), alpha = 0.1,
+          fill = adjustcolor("black", 0.5), colour = NA) +
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  geom_sf(data=gs_edges(gs_crop4)$intersection,fill="black",alpha=1)+
+  annotation_gspace_scalebar(box = TRUE,position = "topleft") +
+  my_theme+
+  labs(title = "Intersection of physical contact between neighboring cells")
+p
+g+p
+ggsave("images/DirectNeighbors_Edges_PointOfContact_gscrop4.png",g+p,
+       height = 7,width = 15,units = "in",dpi = 120)

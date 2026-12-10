@@ -26,8 +26,10 @@
 #'   [stats::median()].
 #'
 #' @return A `GraphSpace` object with qualifying, unique, loop-free edges added.
-#'   Existing edges are retained. If no candidate pair qualifies, the input
-#'   object is returned unchanged.
+#'   Any existing edges are replaced. The intersection polygon of the neighboring 
+#'   cells are stored as `intersection` edge attribute. Also, the `x` and `y` 
+#'   coordinates of the point on surface of the intersection polygon are also stored
+#'   as edge attributes: `intersec_p_x` and `intersec_p_y`.
 #'
 #' @details
 #' The global proximity threshold is `pct * diameter`, where `diameter` is the
@@ -57,7 +59,7 @@
 #' @seealso [gs_diameter()], [gs_neighbors()]
 #' @export
 gs_neighbors <- function(gs, pct = 0.02, k = 20,
-                              all.diam = FALSE, pool = 1000,
+                              all.diam = TRUE, pool = 10000,
                               FUN = stats::median) {
   
   # ---- Validate dependencies and inputs -----------------------------------
@@ -103,7 +105,7 @@ gs_neighbors <- function(gs, pct = 0.02, k = 20,
   message("Calculating cell diameters...")
   
   diameter <- gs_diameter(gs = gs, all.diam = all.diam, pool = pool, FUN = FUN)
-  message(sprintf("Summarized diameter is %.3f",diameter))
+  message(sprintf("Summarized diameter is %.5f",diameter))
   
   
   if (!is.numeric(diameter) || length(diameter) != 1L ||
@@ -113,7 +115,7 @@ gs_neighbors <- function(gs, pct = 0.02, k = 20,
   }
   
   proximity_threshold <- pct * diameter
-  message(sprintf("Proximity threshold = diameter * pct = %.3f",proximity_threshold))
+  message(sprintf("Proximity threshold = diameter * pct = %f",proximity_threshold))
   
   if (!is.finite(proximity_threshold)) {
     stop("The diameter-scaled proximity threshold must be finite.",
@@ -170,7 +172,19 @@ gs_neighbors <- function(gs, pct = 0.02, k = 20,
   )
   
   message("Setting edges to the GraphSpace object...")
+  gs <- RGraphSpace::gs_set_edges(x = gs, value = edges, directed = FALSE,
+                                  simplify = TRUE)
   
-  return(RGraphSpace::gs_set_edges(x = gs, value = edges, directed = FALSE,
-                            simplify = TRUE))
+  message("Finding the intersection between neighboring cells...")
+  intersection <- sf::st_intersection(sf::st_geometry(st_as_sf(gs_nodes(gs)[gs_edges(gs)$name1,])) 
+                                      |> sf::st_buffer(proximity_threshold),
+                                      sf::st_geometry(st_as_sf(gs_nodes(gs)[gs_edges(gs)$name2,])) 
+                                      |> sf::st_buffer(proximity_threshold),
+                                      by_element = TRUE) 
+  points<- intersection |> st_point_on_surface()
+  
+  gs_edge_attr(gs, "intersection") <- intersection
+  gs_edge_attr(gs, "intersec_p_x") <- sf::st_coordinates(points)[,1]
+  gs_edge_attr(gs, "intersec_p_y") <- sf::st_coordinates(points)[,2]
+  return(gs)
 }
