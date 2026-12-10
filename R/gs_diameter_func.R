@@ -44,7 +44,7 @@ gs_diameter <- function(gs, all.diam= FALSE, pool = 1000, FUN = stats::median) {
          paste(unavailable, collapse = ", "), call. = FALSE)
   }
   
-  if (!inherits(gs, "GraphSpace")) {
+  if (!(inherits(gs, "GraphSpace") || inherits(gs,"GraphSpaceExperiment"))) {
     stop("'gs' must be a GraphSpace object.", call. = FALSE)
   }
   if (!is.logical(all.diam) || length(all.diam) != 1L || is.na(all.diam)) {

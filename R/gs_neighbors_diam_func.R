@@ -71,7 +71,7 @@ gs_neighbors <- function(gs, pct = 0.02, k = 20,
          paste(unavailable, collapse = ", "), call. = FALSE)
   }
 
-  if (!inherits(gs, "GraphSpace")) {
+  if (!(inherits(gs, "GraphSpace") || inherits(gs,"GraphSpaceExperiment"))) {
     stop("'gs' must be a GraphSpace object.", call. = FALSE)
   }
   if (!is.numeric(pct) || length(pct) != 1L || !is.finite(pct) || pct < 0) {

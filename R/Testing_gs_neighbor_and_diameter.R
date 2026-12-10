@@ -128,8 +128,9 @@ data_range <- c(0, 7)
 # Set a reusable theme
 my_theme <- theme_gspace_coords(theme = "th3", is_norm = TRUE, 
                                 xlab = "Tissue coordinates 1", ylab = "Tissue coordinates 2")
-
+gs_image(gs_crop4)<- NULL
 gs_crop4 <- gs_neighbors(gs_crop4)
+gs_crop4 <- vec_gs[4][[1]]
 
 g <- ggplot(gs_crop4) +
   geom_sf(mapping = aes(geometry = cellSeg,fill = log2(PIGR + 1))) +
@@ -156,3 +157,31 @@ p
 g+p
 ggsave("images/DirectNeighbors_Edges_PointOfContact_gscrop4.png",g+p,
        height = 7,width = 15,units = "in",dpi = 120)
+#######
+gs_edges(gs_crop4)$name1[1]
+gs_edges(gs_crop4)$name2[1]
+
+from <- gs_edges(gs_crop4)$name1
+to <- gs_edges(gs_crop4)$name2
+
+teste <- as.data.frame(sort(rowSums(gs_fdata(gs_crop4)),decreasing = TRUE))
+teste$gene <- rownames(teste)
+
+gs_fdata(gs_crop4)[,gs_edges(gs_crop4)$name1[1]]
+gs_fdata(gs_crop4)["PIGR",]
+gs_fdata(gs_crop4)["PECAM1",]
+gs_fdata(gs_crop4)["PECAM1",gs_edges(gs_crop4)$name1[1]]
+gs_fdata(gs_crop4)["PECAM1",from] + gs_fdata(gs_crop4)["PECAM1",to]
+
+gs_edge_attr(gs_crop4,"PECAM1") <- gs_fdata(gs_crop4)["PECAM1",from] + gs_fdata(gs_crop4)["PECAM1",to]
+
+ggplot(gs_crop4) +
+  geom_sf(mapping = aes(geometry = cellSeg)) +
+  geom_sf(aes(geometry = nucSeg), alpha = 0.1,
+          fill = adjustcolor("black", 0.5), colour = NA) +
+  geom_sf(data=gs_edges(gs_crop4),
+          mapping = aes(fill = PECAM1),alpha=1)+
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  annotation_gspace_scalebar(box = TRUE,position = "topleft") +
+  my_theme+
+  labs(title = "Intersection of physical contact between neighboring cells")
