@@ -5,6 +5,9 @@ data, supporting cell–cell communication analysis. The examples use RGraphSpac
 and cell segmentation polygons to inspect neighbors, measure cell geometry,
 and compare Delaunay and proximity networks.
 
+## Vignettes
+[Testing gs_neighbors() function](https://flaviogckessler.github.io/Xenium_CellCom/Vignettes/Testing_gs_neighbor_and_diameter.html)
+
 ## Analysis book
 
 [Read Xenium Cell-Cell Communication Book online](https://flaviogckessler.github.io/Xenium_CellCom/Book/XeniumCellCombook.html).

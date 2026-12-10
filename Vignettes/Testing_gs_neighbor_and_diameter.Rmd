@@ -1,0 +1,295 @@
+---
+title: "Test diameter-scaled cell-neighbor detection"
+author: 
+- name: Flávio Gabriel Carazza-Kessler
+- name: Sysbiolab Team
+date: "2026-12-10"
+output:
+  html_document:
+    toc: true
+---
+
+This vignette benchmarks two helper functions used to build cell-neighbor networks from Xenium segmentation polygons. First, `gs_diameter()` estimates a representative cell diameter. Then, `gs_neighbors()` uses a percentage of that diameter as a polygon-proximity threshold, while restricting candidate pairs with a *k*-nearest-neighbor search on cell coordinates. The final sections compare execution times and visualize the contact information stored on the resulting graph edges.
+
+```{r setup, eval = TRUE, echo = FALSE}
+knitr::opts_chunk$set(eval = TRUE, echo = TRUE)
+knitr::opts_knit$set(
+  root.dir = normalizePath("..", winslash = "/", mustWork = TRUE)
+)
+```
+
+## Install required packages when necessary
+
+The script checks for its principal spatial packages and installs any that are missing. `SpatialFeatureExperiment` is obtained through Bioconductor, while `RGraphSpace` is installed from GitHub. The published crop objects use the `GraphSpaceExperiment` class, so the corresponding `RGraphSpaceExperiment` extension is also installed from its public GitHub repository when necessary. `patchwork` supplies the final `g + p` plot composition used by the source workflow. Knitting may therefore install software when a dependency is unavailable.
+
+```{r step-01, eval = TRUE, echo = TRUE}
+# Install packages
+if (!require("BiocManager", quietly = TRUE)){install.packages("BiocManager")}
+if (!require("SpatialFeatureExperiment", quietly = TRUE)){BiocManager::install("SpatialFeatureExperiment")}
+
+if (!require("sf", quietly = TRUE)){install.packages("sf")}
+if (!require("patchwork", quietly = TRUE)){install.packages("patchwork")}
+
+if (!require("RGraphSpace", quietly = TRUE)){
+  if (!require("remotes", quietly = TRUE)){install.packages("remotes")}
+  remotes::install_github("sysbiolab/RGraphSpace", build_vignettes=TRUE)}
+
+if (!require("RGraphSpaceExperiment", quietly = TRUE)){
+  if (!require("remotes", quietly = TRUE)){install.packages("remotes")}
+  remotes::install_github("sysbiolab/RGraphSpaceExperiment")}
+```
+
+## Check the RGraphSpace version
+
+The custom neighbor workflow requires `RGraphSpace` version 1.5.8 or newer. If an older version is installed, the script replaces it with the current GitHub version.
+
+```{r step-02, eval = TRUE, echo = TRUE}
+# Check versions
+if (packageVersion("RGraphSpace") < "1.5.8"){
+  message("Need to update 'RGraphSpace' for this vignette")
+  remotes::install_github("sysbiolab/RGraphSpace")}
+```
+
+## Load packages
+
+Load the graph-space, GraphSpaceExperiment, simple-feature, geometry, nearest-neighbor, spatial-experiment, and plot-composition packages used by the analysis. `ggplot2` is attached with `RGraphSpace`, while the reshaping call uses the explicit `tidyr::pivot_longer()` namespace.
+
+```{r step-03, eval = TRUE, echo = TRUE}
+# Load packages
+library("RGraphSpace")
+library("RGraphSpaceExperiment")
+library("sf")
+library("geos")
+library("FNN")
+library("SpatialFeatureExperiment")
+library("patchwork")
+#################
+```
+
+## Load the diameter and neighbor helpers
+
+Source the two project-local functions under evaluation. `gs_diameter()` calculates maximum polygon diameters and summarizes them, whereas `gs_neighbors()` derives a proximity threshold from that diameter and adds qualifying cell pairs as graph edges.
+
+```{r step-04, eval = TRUE, echo = TRUE}
+# Load functions
+url <- "https://raw.githubusercontent.com/flaviogckessler/Xenium_CellCom/refs/heads/main/R/"
+source(paste0(url,"gs_neighbors_diam_func.R"))
+source(paste0(url,"gs_diameter_func.R"))
+```
+
+## Load the cropped GraphSpace objects
+
+Load four previously prepared `GraphSpaceExperiment` crops directly from the public `data` directory of the [Xenium_CellCom GitHub repository](https://github.com/flaviogckessler/Xenium_CellCom/tree/main/data). The `.RData` files are xz-compressed, so the helper reads each remote file, decompresses it in memory, and loads its named object into the current environment. Each object is then converted with `as.GraphSpace()` because the two project-local helper functions retain their original `GraphSpace` interface. The objects intentionally do not carry raster or `SpatRaster` tissue images in their image slot; this workflow uses their graph, feature, and vector-geometry content and does not validate that image slot.
+
+The crops represent different graph sizes and are combined into `vec_gs` so the same benchmark can be run over each object in sequence.
+
+```{r step-05, eval = TRUE, echo = TRUE}
+# Load GS objects
+github_data_url <- paste0(
+  "https://raw.githubusercontent.com/flaviogckessler/",
+  "Xenium_CellCom/main/data/"
+)
+
+load_github_rdata <- function(file_name, envir = parent.frame()) {
+  remote_connection <- url(paste0(github_data_url, file_name), open = "rb")
+  compressed_data <- tryCatch(
+    readBin(remote_connection, what = "raw", n = 1e9),
+    finally = close(remote_connection)
+  )
+  rdata_connection <- rawConnection(
+    memDecompress(compressed_data, type = "xz"),
+    open = "rb"
+  )
+  on.exit(close(rdata_connection), add = TRUE)
+  load(rdata_connection, envir = envir)
+}
+
+load_github_rdata("gs_crop4.RData")
+load_github_rdata("gs_crop3.RData")
+load_github_rdata("gs_crop2.RData")
+load_github_rdata("gs_crop1.RData")
+
+vec_gs <- list(gs_crop1,gs_crop2,gs_crop3,gs_crop4)
+#################
+```
+
+## Initialize the benchmark table
+
+Create one row per crop. The number of graph nodes is recorded immediately; the median diameter, number of neighbor edges, and execution times are filled during the following loops.
+
+```{r step-06, eval = TRUE, echo = TRUE}
+df <- data.frame(
+  N_nodes = c(length(gs_nodes(gs_crop1)[[1]]),
+              length(gs_nodes(gs_crop2)[[1]]),
+              length(gs_nodes(gs_crop3)[[1]]),
+              length(gs_nodes(gs_crop4)[[1]])),
+  Median_diameter = NA,
+  N_edges = NA,
+  time_diameter = NA,
+  time_neighbors = NA,
+  row.names = c("gs_crop1", "gs_crop2","gs_crop3","gs_crop4"))
+df
+#################
+```
+
+## Benchmark representative diameter calculation
+
+For every crop, calculate the maximum diameter of every cell polygon (`all.diam = TRUE`) and summarize those values with the median. Wall-clock time is measured with `Sys.time()` and stored in seconds.
+
+```{r step-07, eval = TRUE, echo = TRUE}
+# Analyzing gs_diameter() efficiency
+for (i in 1:length(vec_gs)) {
+  start_time <- Sys.time()
+  df[i,]$Median_diameter <- gs_diameter(vec_gs[i][[1]],all.diam = TRUE,FUN = "median")
+  end_time <- Sys.time()
+  
+  # Calculate and store the duration
+  duration <- end_time - start_time
+  print(duration)
+  
+  df[i,]$time_diameter <- as.numeric(duration, units = "secs")
+}
+df
+#################
+```
+
+Because every polygon is used, the resulting median is deterministic for a fixed crop. The recorded timings show how the all-cell calculation scales with the number and complexity of the cell geometries.
+
+## Benchmark diameter-scaled neighbor detection
+
+Run `gs_neighbors()` on each crop with the same settings. The representative diameter is again based on all cells, and the allowed polygon gap is two percent of that median (`pct = 0.02`). For each cell, `k = 20` limits the distance checks to its 20 nearest centroid candidates. The updated graph, elapsed time, and edge count are retained.
+
+```{r step-08, eval = TRUE, echo = TRUE}
+# Analyzing gs_neighbors() efficiency
+for (i in 1:length(vec_gs)) {
+  start_time <- Sys.time()
+  vec_gs[i][[1]] <- gs_neighbors(gs = vec_gs[i][[1]],pct =0.02,k=20,
+                                 all.diam = TRUE,pool = 1000,FUN = "median")
+  end_time <- Sys.time()
+  
+  # Calculate and store the duration
+  duration <- end_time - start_time
+  print(duration)
+  
+  df[i,]$time_neighbors <- as.numeric(duration, units = "secs")
+  df[i,]$N_edges <- length(rownames(gs_edges(vec_gs[i][[1]])))
+  print(paste("Number of edges: ",
+              length(rownames(gs_edges(vec_gs[i][[1]])))
+  ))
+}
+#########
+```
+
+In addition to selecting neighbor pairs, the helper stores the buffered contact geometry and a representative point on that geometry as edge attributes. Those attributes are used in the final spatial plots.
+
+## Relate graph size to edge count
+
+Plot the number of detected edges against the number of nodes in each crop. This provides a direct view of how graph density changes across the four test objects under the fixed diameter-scaled neighbor rule.
+
+```{r step-10, eval = TRUE, echo = TRUE}
+ggplot(df, aes(x = N_nodes, y = N_edges)) +
+  geom_line() +
+  geom_point() +
+  labs(x="Number of nodes", y="Number of edges")
+##
+```
+
+## Compare execution times
+
+Reshape the two timing columns into long form so both methods can be drawn in the same plot. The chart compares their elapsed times as the number of nodes increases, and the source workflow saves it in the `images` folder.
+
+```{r step-11, eval = TRUE, echo = TRUE}
+df_long <- tidyr::pivot_longer(
+  df,
+  cols = c(time_diameter, time_neighbors),
+  names_to = "method",
+  values_to = "elapsed_time"
+)
+
+g<-ggplot(df_long, aes(x = N_nodes, y = elapsed_time, color = method)) +
+  geom_point(size = 3) +
+  geom_line(linewidth = 0.8) +
+  labs(
+    x = "Number of nodes",
+    y = "Execution time (s)",
+    color = "Method"
+  ) +
+  theme_bw()
+g
+ggsave("images/gs_neighbors__diameter_optimization2.png",g,
+       height = 5,width = 6,units = "in",dpi = 120)
+#########
+```
+
+## Configure the spatial visualizations
+
+Define a shared expression-color scale and a coordinate theme. Both final maps display `PIGR` expression as `log2(PIGR + 1)` over the same range.
+
+```{r step-12, eval = TRUE, echo = TRUE}
+# Set color palette and data range for use across plots
+cpal <- hcl.colors(100, palette = "Spectral", rev = T)
+data_range <- c(0, 7)
+# Set a reusable theme
+my_theme <- theme_gspace_coords(theme = "th3", is_norm = TRUE, 
+                                xlab = "Tissue coordinates 1", 
+                                ylab = "Tissue coordinates 2")
+```
+
+## Rebuild neighbors for the fourth crop
+
+Apply `gs_neighbors()` to `gs_crop4` with its default arguments. This supplies the edge attributes used below: `intersec_p_x` and `intersec_p_y` for a representative contact point, and `intersection` for the contact-region geometry.
+
+```{r step-13, eval = TRUE, echo = TRUE}
+gs_crop4 <- gs_neighbors(gs_crop4)
+```
+
+## Display representative contact points
+
+Draw cell polygons colored by `PIGR` expression, overlay nuclei in translucent black, and add one point per neighbor edge at the stored point-on-surface coordinates of its contact region.
+
+```{r step-14, eval = TRUE, echo = TRUE}
+g <- ggplot(gs_crop4) +
+  geom_sf(mapping = aes(geometry = cellSeg,fill = log2(PIGR + 1))) +
+  geom_sf(aes(geometry = nucSeg), alpha = 0.1,
+          fill = adjustcolor("black", 0.5), colour = NA) +
+  geom_point(data = gs_edges(gs_crop4),
+             mapping = aes(x = intersec_p_x, y = intersec_p_y),size=0.7)+
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  annotation_gspace_scalebar(box = TRUE,position = "topleft") +
+  my_theme+
+  labs(title = "Point of physical contact between neighboring cells")
+g
+```
+
+## Display contact-region intersections
+
+Use the same spatial base map, but draw each edge's stored `intersection` geometry instead of reducing it to a point. This shows the full region produced by intersecting the buffered neighbor polygons.
+
+```{r step-15, eval = TRUE, echo = TRUE}
+# Buffering intersection to improve visualization
+intersection <- st_buffer(gs_edges(gs_crop4)$intersection,dist = 0.002)
+
+p<- ggplot(gs_crop4) +
+  geom_sf(mapping = aes(geometry = cellSeg,fill = log2(PIGR + 1))) +
+  geom_sf(aes(geometry = nucSeg), alpha = 0.1,
+          fill = adjustcolor("black", 0.5), colour = NA) +
+  scale_fill_continuous(palette = cpal, limits = data_range) +
+  geom_sf(data=intersection,fill="red",alpha=1)+
+  annotation_gspace_scalebar(box = TRUE,position = "topleft") +
+  my_theme+
+  labs(title = "Intersection of physical contact between neighboring cells")
+# Intersections were coloured in red
+p
+```
+
+## Combine and save the contact views
+
+Place the point and intersection views side by side, then save the combined figure with the dimensions and resolution used by the source script.
+
+```{r step-16, eval = TRUE, echo = TRUE}
+g+p
+ggsave("images/DirectNeighbors_Edges_PointOfContact_gscrop4.png",g+p,
+       height = 7,width = 15,units = "in",dpi = 120)
+```
+
+Together, the benchmark and spatial views connect the computational behavior of the helper functions to their graph output: `gs_diameter()` determines the scale of the proximity rule, `gs_neighbors()` identifies candidate cell pairs and records their contact geometry, and the final plots make those stored edge attributes visible.
