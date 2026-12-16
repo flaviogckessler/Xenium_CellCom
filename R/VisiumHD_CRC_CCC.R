@@ -938,3 +938,10 @@ ggsave("images/CCC/VisiumHD_CRC_VEGF_fig3.png",figure3,
        height = 21,width = 21,units = "in",dpi = 120)
 ggsave("images/CCC/VisiumHD_CRC_VEGF_fig3.tiff",figure3,
        height = 21,width = 21,units = "in",dpi = 320,compression = "lzw")
+#############################################################
+# Save the region of interest
+#for (k in 1:length(df$obj_id)){
+#  gs_save <- df$large_obj[[k]]
+#  filename <- paste0("data/HD_CCC/",df$obj_id[[k]],"_",df$pathway[[k]],"_edges.RData")
+#  save(gs_save, file = filename)
+#}
