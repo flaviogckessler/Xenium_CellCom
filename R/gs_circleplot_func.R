@@ -1126,4 +1126,4 @@ figure <-
   theme(legend.position = "bottom",legend.box = "horizontal")
 
 ggsave("images/CCC/CCC_celltypes.png",figure,
-       height = 7,width = 21,units = "in",dpi = 120)
+       height = 7,width = 18,units = "in",dpi = 120)
